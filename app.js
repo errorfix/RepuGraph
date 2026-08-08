@@ -10,15 +10,27 @@ const state = {
   currentBusiness: 0, // index into MOCK_DATA.businesses
   activeComponent: null,
   scoringWeights: { ...MOCK_DATA.scoringWeights },
+  defaultWeights: { ...MOCK_DATA.scoringWeights }, // baseline for diff
   scoringEngine: new ScoringEngine(),
   scores: [],
+  baselineScores: [],  // scores at default weights — for showing diff
+  weightsModified: false,
   compareSet: [],
 };
 
 // Pre-calculate scores for all businesses
 function initScores() {
+  state.scoringEngine = new ScoringEngine(state.scoringWeights);
   state.scores = MOCK_DATA.businesses.map(biz =>
     state.scoringEngine.calculate(biz)
+  );
+}
+
+// Calculate baseline scores (default weights) for diff display
+function initBaselineScores() {
+  const baseEngine = new ScoringEngine(state.defaultWeights);
+  state.baselineScores = MOCK_DATA.businesses.map(biz =>
+    baseEngine.calculate(biz)
   );
 }
 
@@ -1230,6 +1242,7 @@ function renderPassport() {
 function renderAdmin() {
   const el = document.getElementById('view-admin');
   const weights = state.scoringWeights;
+  const defaultWeights = state.defaultWeights;
 
   el.innerHTML = `
     <div class="dashboard">
@@ -1239,61 +1252,123 @@ function renderAdmin() {
           <p style="color:var(--text-muted);margin-bottom:var(--space-xl)">Configure scoring weights, review model parameters and manage data sources</p>
         </div>
 
+        <!-- Live Status Banner -->
+        <div id="admin-status-banner" style="display:none;padding:12px var(--space-md);border-radius:var(--radius-md);margin-bottom:var(--space-md);font-size:0.85rem;font-weight:600;text-align:center;transition:all 0.3s ease;"></div>
+
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:var(--space-lg);align-items:start;">
 
           <!-- Weight Editor -->
           <div class="card">
             <div class="card__header">
               <span class="card__title">📐 Scoring Model Weights</span>
-              <button class="btn btn--sm btn--secondary" onclick="resetWeights()">Reset to Default</button>
+              <div style="display:flex;gap:6px;">
+                <button class="btn btn--sm btn--ghost" onclick="autoNormalize()" data-tooltip="Scale all weights to sum to 100%">⚖️ Normalize</button>
+                <button class="btn btn--sm btn--secondary" onclick="resetWeights()">↺ Reset</button>
+              </div>
+            </div>
+
+            <!-- Info note -->
+            <div style="padding:10px 12px;background:rgba(59,130,246,0.06);border:1px solid rgba(59,130,246,0.15);border-radius:var(--radius-sm);font-size:0.78rem;color:var(--text-secondary);margin-bottom:var(--space-md);line-height:1.5;">
+              ⚡ <strong style="color:var(--brand-primary)">Live Mode</strong> — Move any slider to instantly see all scores update in real-time. Weights must total 100%.
             </div>
 
             <div class="weight-editor" id="weight-editor">
-              ${Object.entries(COMP_ICONS).map(([key, meta]) => `
-                <div class="weight-row">
-                  <div class="weight-label">
-                    <span>${meta.icon}</span>
-                    <span>${meta.label}</span>
+              ${Object.entries(COMP_ICONS).map(([key, meta]) => {
+                const currentVal = Math.round((weights[key] || 0) * 100);
+                const defaultVal = Math.round((defaultWeights[key] || 0) * 100);
+                const isDifferent = currentVal !== defaultVal;
+                return `
+                <div class="weight-row" style="padding:8px;border-radius:var(--radius-sm);border:1px solid ${isDifferent ? 'rgba(59,130,246,0.25)' : 'transparent'};background:${isDifferent ? 'rgba(59,130,246,0.04)' : 'transparent'};transition:all 0.3s;" id="weight-row-${key}">
+                  <div class="weight-label" style="display:flex;align-items:center;gap:6px;">
+                    <span style="font-size:1rem;">${meta.icon}</span>
+                    <div>
+                      <div style="font-size:0.82rem;font-weight:500;color:var(--text-primary);">${meta.label}</div>
+                      <div style="font-size:0.68rem;color:var(--text-muted);">Default: ${defaultVal}%</div>
+                    </div>
                   </div>
                   <input
                     type="range" class="weight-slider"
                     id="weight-${key}"
                     min="0" max="40" step="1"
-                    value="${Math.round((weights[key] || 0) * 100)}"
+                    value="${currentVal}"
                     oninput="updateWeight('${key}', this.value)"
-                    aria-label="${meta.label} weight: ${Math.round((weights[key] || 0) * 100)}%"
+                    aria-label="${meta.label} weight: ${currentVal}%"
+                    style="accent-color:${meta.text};"
                   >
-                  <div class="weight-value" id="weight-val-${key}">${Math.round((weights[key] || 0) * 100)}%</div>
+                  <div style="display:flex;flex-direction:column;align-items:flex-end;min-width:52px;">
+                    <div class="weight-value" id="weight-val-${key}" style="color:${meta.text};">${currentVal}%</div>
+                    <div id="weight-diff-${key}" style="font-size:0.68rem;font-weight:600;min-height:14px;">
+                      ${isDifferent ? `<span style="color:${currentVal > defaultVal ? 'var(--success)' : 'var(--danger)'}">${currentVal > defaultVal ? '▲' : '▼'}${Math.abs(currentVal - defaultVal)}%</span>` : ''}
+                    </div>
+                  </div>
                 </div>
-              `).join('')}
+              `}).join('')}
             </div>
 
             <div id="weight-total-bar" class="weight-total" style="margin-top:var(--space-md);">
-              <span>Total Weight</span>
-              <span id="total-weight-value">${Math.round(Object.values(weights).reduce((a,b) => a+b, 0) * 100)}%</span>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span>Total Weight</span>
+                <div id="weight-total-indicator" style="width:8px;height:8px;border-radius:50%;background:var(--success);"></div>
+              </div>
+              <span id="total-weight-value" style="font-family:var(--font-mono);font-size:1rem;">${Math.round(Object.values(weights).reduce((a,b) => a+b, 0) * 100)}%</span>
             </div>
 
-            <button class="btn btn--primary" style="margin-top:var(--space-md);width:100%;" onclick="applyWeights()">
-              ✅ Apply & Recalculate Scores
-            </button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:var(--space-md);">
+              <button class="btn btn--secondary" onclick="resetWeights()" style="width:100%;">
+                ↺ Reset to Default
+              </button>
+              <button class="btn btn--primary" onclick="applyAndGoDashboard()" style="width:100%;" id="apply-btn">
+                📊 Apply & View Dashboard
+              </button>
+            </div>
           </div>
 
           <!-- Live Score Preview -->
           <div style="display:flex;flex-direction:column;gap:var(--space-md);">
 
+            <!-- Live Score Cards -->
             <div class="card">
-              <div class="card__header"><span class="card__title">📊 Live Score Preview</span></div>
-              <div id="admin-score-preview">
+              <div class="card__header">
+                <span class="card__title">📊 Live Score Preview</span>
+                <span id="live-badge" style="font-size:0.68rem;font-weight:700;padding:2px 8px;border-radius:99px;background:rgba(16,185,129,0.1);color:var(--success);border:1px solid rgba(16,185,129,0.2);">LIVE</span>
+              </div>
+              <div id="admin-score-preview" style="display:flex;flex-direction:column;gap:var(--space-sm);">
                 ${MOCK_DATA.businesses.map((biz, i) => {
                   const sc = state.scores[i];
+                  const base = state.baselineScores[i];
+                  const diff = sc.overall - (base ? base.overall : sc.overall);
                   return `
-                    <div style="display:flex;align-items:center;gap:var(--space-md);padding:var(--space-sm) 0;border-bottom:1px solid var(--border-subtle);">
-                      <div style="flex:1">
-                        <div style="font-weight:600;font-size:0.875rem">${biz.tradeName}</div>
-                        <div style="font-size:0.75rem;color:var(--text-muted)">${biz.subIndustry}</div>
+                    <div style="padding:var(--space-md);background:var(--bg-glass-light);border:1px solid var(--border-subtle);border-radius:var(--radius-md);transition:all 0.3s;" id="preview-card-${i}">
+                      <div style="display:flex;align-items:center;gap:var(--space-md);">
+                        <div style="flex:1;">
+                          <div style="font-weight:700;font-size:0.9rem;color:var(--text-primary);">${biz.isStartup ? '🌱' : '🏭'} ${biz.tradeName}</div>
+                          <div style="font-size:0.72rem;color:var(--text-muted);margin-top:1px;">${biz.subIndustry}</div>
+                        </div>
+                        <div style="text-align:right;">
+                          <div style="font-family:var(--font-display);font-size:1.8rem;font-weight:800;color:${getScoreColor(sc.overall)};line-height:1;transition:all 0.4s;" id="preview-score-${i}">${sc.overall}</div>
+                          <div style="font-size:0.7rem;color:var(--text-muted);">/ 100</div>
+                        </div>
+                        <div id="preview-diff-${i}" style="min-width:40px;text-align:center;">
+                          ${diff !== 0 ? `<span style="font-size:0.85rem;font-weight:700;color:${diff > 0 ? 'var(--success)' : 'var(--danger)'}">${diff > 0 ? '▲' : '▼'}${Math.abs(diff)}</span>` : '<span style="color:var(--text-muted);font-size:0.75rem;">—</span>'}
+                        </div>
                       </div>
-                      <div style="font-family:var(--font-display);font-size:1.4rem;font-weight:700;color:${getScoreColor(sc.overall)}" id="preview-score-${i}">${sc.overall}</div>
-                      <span class="score-badge" style="background:${sc.band.hex}20;color:${sc.band.hex};border:1px solid ${sc.band.hex}40;">${sc.band.label}</span>
+
+                      <!-- Mini component bars -->
+                      <div style="margin-top:10px;display:flex;flex-direction:column;gap:4px;" id="preview-bars-${i}">
+                        ${Object.entries(COMP_ICONS).map(([k, meta]) => {
+                          const comp = sc.components[k];
+                          if (!comp?.applicable) return '';
+                          return `
+                            <div style="display:flex;align-items:center;gap:6px;">
+                              <div style="width:70px;font-size:0.65rem;color:var(--text-muted);flex-shrink:0;">${meta.label.split(' ')[0]}</div>
+                              <div style="flex:1;height:4px;background:rgba(255,255,255,0.06);border-radius:99px;overflow:hidden;">
+                                <div id="bar-${i}-${k}" style="height:100%;width:${comp.score}%;background:${meta.text};border-radius:99px;transition:width 0.5s cubic-bezier(.4,0,.2,1);"></div>
+                              </div>
+                              <div id="bar-val-${i}-${k}" style="font-family:var(--font-mono);font-size:0.65rem;color:var(--text-primary);min-width:24px;text-align:right;transition:all 0.4s;">${comp.score}</div>
+                            </div>
+                          `;
+                        }).join('')}
+                      </div>
                     </div>
                   `;
                 }).join('')}
@@ -1351,38 +1426,155 @@ function renderAdmin() {
 }
 
 // ─── ADMIN ACTIONS ────────────────────────────────────────────────────────────
-window.updateWeight = function(key, value) {
-  state.scoringWeights[key] = parseInt(value) / 100;
-  document.getElementById(`weight-val-${key}`).textContent = `${value}%`;
 
-  const total = Math.round(Object.values(state.scoringWeights).reduce((a,b) => a+b, 0) * 100);
-  const totalEl = document.getElementById('total-weight-value');
-  const barEl = document.getElementById('weight-total-bar');
-  totalEl.textContent = `${total}%`;
+// Debounce helper
+let _weightDebounce = null;
 
-  if (total > 101 || total < 99) {
-    barEl.classList.add('weight-total--error');
-    barEl.style.setProperty('--error-label', `"Total must equal 100% (currently ${total}%)"`);
-  } else {
-    barEl.classList.remove('weight-total--error');
+window.updateWeight = function(key, rawValue) {
+  const value = parseInt(rawValue);
+  state.scoringWeights[key] = value / 100;
+  state.weightsModified = true;
+
+  // Update the label and diff indicator immediately
+  const valEl = document.getElementById(`weight-val-${key}`);
+  const diffEl = document.getElementById(`weight-diff-${key}`);
+  const rowEl  = document.getElementById(`weight-row-${key}`);
+  const defaultVal = Math.round((state.defaultWeights[key] || 0) * 100);
+  const diff = value - defaultVal;
+
+  if (valEl) valEl.textContent = `${value}%`;
+
+  if (diffEl) {
+    if (diff !== 0) {
+      diffEl.innerHTML = `<span style="color:${diff > 0 ? 'var(--success)' : 'var(--danger)'}">${diff > 0 ? '▲' : '▼'}${Math.abs(diff)}%</span>`;
+    } else {
+      diffEl.innerHTML = '';
+    }
   }
+
+  if (rowEl) {
+    const isChanged = diff !== 0;
+    rowEl.style.borderColor = isChanged ? 'rgba(59,130,246,0.25)' : 'transparent';
+    rowEl.style.background   = isChanged ? 'rgba(59,130,246,0.04)' : 'transparent';
+  }
+
+  // Update total weight display
+  const total = Math.round(Object.values(state.scoringWeights).reduce((a,b) => a+b, 0) * 100);
+  const totalEl    = document.getElementById('total-weight-value');
+  const barEl      = document.getElementById('weight-total-bar');
+  const indicator  = document.getElementById('weight-total-indicator');
+
+  if (totalEl) totalEl.textContent = `${total}%`;
+
+  const isValid = total >= 98 && total <= 102;
+  if (barEl)     barEl.classList.toggle('weight-total--error', !isValid);
+  if (indicator) indicator.style.background = isValid ? 'var(--success)' : 'var(--danger)';
+
+  // Debounced live score recalculation (80ms)
+  clearTimeout(_weightDebounce);
+  _weightDebounce = setTimeout(() => {
+    if (isValid) liveRecalculateScores();
+  }, 80);
+};
+
+// Recalculate scores with current weights and update the admin preview live
+function liveRecalculateScores() {
+  state.scoringEngine = new ScoringEngine(state.scoringWeights);
+  state.scores = MOCK_DATA.businesses.map(biz => state.scoringEngine.calculate(biz));
+
+  // Update each business preview card without re-rendering the whole admin view
+  MOCK_DATA.businesses.forEach((biz, i) => {
+    const sc   = state.scores[i];
+    const base = state.baselineScores[i];
+    const diff = sc.overall - (base ? base.overall : sc.overall);
+
+    // Big score number
+    const scoreEl = document.getElementById(`preview-score-${i}`);
+    if (scoreEl) {
+      scoreEl.textContent = sc.overall;
+      scoreEl.style.color = getScoreColor(sc.overall);
+      // Flash animation
+      scoreEl.style.transform = 'scale(1.12)';
+      setTimeout(() => { scoreEl.style.transform = 'scale(1)'; }, 200);
+    }
+
+    // Diff badge
+    const diffEl = document.getElementById(`preview-diff-${i}`);
+    if (diffEl) {
+      if (diff !== 0) {
+        diffEl.innerHTML = `<span style="font-size:0.85rem;font-weight:700;color:${diff > 0 ? 'var(--success)' : 'var(--danger)'}">${diff > 0 ? '▲' : '▼'}${Math.abs(diff)}</span>`;
+      } else {
+        diffEl.innerHTML = '<span style="color:var(--text-muted);font-size:0.75rem;">—</span>';
+      }
+    }
+
+    // Update every component mini-bar
+    Object.keys(COMP_ICONS).forEach(k => {
+      const comp = sc.components[k];
+      const barEl = document.getElementById(`bar-${i}-${k}`);
+      const valEl = document.getElementById(`bar-val-${i}-${k}`);
+      if (barEl && comp?.applicable) {
+        barEl.style.width = `${comp.score}%`;
+      }
+      if (valEl && comp?.applicable) {
+        valEl.textContent = comp.score;
+        valEl.style.color = getScoreColor(comp.score);
+      }
+    });
+
+    // Flash the card
+    const cardEl = document.getElementById(`preview-card-${i}`);
+    if (cardEl) {
+      cardEl.style.borderColor = 'rgba(59,130,246,0.35)';
+      setTimeout(() => { cardEl.style.borderColor = 'var(--border-subtle)'; }, 500);
+    }
+  });
+
+  // Show status banner
+  showAdminBanner('⚡ Scores updated live with new weights', 'var(--brand-primary)', 'rgba(59,130,246,0.08)');
+}
+
+function showAdminBanner(msg, color, bg) {
+  const banner = document.getElementById('admin-status-banner');
+  if (!banner) return;
+  banner.textContent = msg;
+  banner.style.display = 'block';
+  banner.style.background = bg || 'rgba(59,130,246,0.08)';
+  banner.style.color = color || 'var(--brand-primary)';
+  banner.style.border = `1px solid ${color || 'var(--brand-primary)'}30`;
+  clearTimeout(banner._timeout);
+  banner._timeout = setTimeout(() => { banner.style.display = 'none'; }, 3000);
+}
+
+window.autoNormalize = function() {
+  const keys = Object.keys(state.scoringWeights);
+  const total = keys.reduce((s, k) => s + (state.scoringWeights[k] || 0), 0);
+  if (total === 0) return;
+  keys.forEach(k => { state.scoringWeights[k] = state.scoringWeights[k] / total; });
+  state.weightsModified = true;
+  // Re-render admin to sync slider positions
+  renderView('admin');
+  showAdminBanner('✅ Weights normalized to 100%', 'var(--success)', 'rgba(16,185,129,0.06)');
 };
 
 window.resetWeights = function() {
-  state.scoringWeights = { ...MOCK_DATA.scoringWeights };
+  state.scoringWeights = { ...state.defaultWeights };
+  state.weightsModified = false;
+  state.scoringEngine = new ScoringEngine(state.scoringWeights);
+  initScores();
   renderView('admin');
+  setTimeout(() => showAdminBanner('↺ Weights reset to defaults — scores restored', 'var(--text-secondary)', 'rgba(255,255,255,0.04)'), 50);
 };
 
-window.applyWeights = function() {
+window.applyAndGoDashboard = function() {
   const total = Math.round(Object.values(state.scoringWeights).reduce((a,b) => a+b, 0) * 100);
   if (total < 98 || total > 102) {
-    alert(`Weights must sum to 100%. Currently: ${total}%`);
+    showAdminBanner(`⚠️ Weights must total 100% — currently ${total}%. Use ⚖️ Normalize.`, 'var(--warning)', 'rgba(245,158,11,0.06)');
     return;
   }
   state.scoringEngine = new ScoringEngine(state.scoringWeights);
   initScores();
-  alert('✅ Scores recalculated with new weights!');
-  renderView('admin');
+  navigate('dashboard');
 };
 
 // ─── GLOBAL NAVIGATION ────────────────────────────────────────────────────────
@@ -1396,5 +1588,9 @@ window.switchBusiness = function(index) {
 // ─── INIT ─────────────────────────────────────────────────────────────────────
 document.addEventListener('DOMContentLoaded', () => {
   initScores();
+  initBaselineScores(); // store default-weight baseline for diff display
   navigate('hero');
 });
+
+// Expose renderView globally (used by passport switcher)
+window.renderView = renderView;
